@@ -12,13 +12,11 @@ RUN apt-get update && apt-get install -y \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements first for caching
-COPY dashboard-requirements.txt .
-
-# Install Python dependencies with proper permissions
+# Install Python dependencies with proper order (numpy first!)
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r dashboard-requirements.txt && \
-    rm -f dashboard-requirements.txt
+    pip install --no-cache-dir 'numpy>=2.0.0' && \
+    pip install --no-cache-dir streamlit==1.28.1 plotly pandas pyarrow && \
+    rm -rf /usr/local/lib/python3.11/site-packages/pip
 
 # Copy application code
 COPY . .
