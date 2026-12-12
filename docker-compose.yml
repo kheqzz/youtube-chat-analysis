@@ -2,24 +2,28 @@ version: '3.8'
 
 services:
   youtube-chat-dashboard:
-    build: .
+    image: python:3.11-slim
     container_name: youtube-chat-dashboard
     ports:
       - "8502:8501"
     environment:
       - PYTHONPATH=/app
-      - STREAMLIT_SERVER_PORT=8502
+      - STREAMLIT_SERVER_PORT=8501
       - STREAMLIT_SERVER_ADDRESS=0.0.0.0
       - STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
     volumes:
-      - ./data:/app/data
+      - /opt/data/youtube-chat-analysis:/app
+    working_dir: /app
+    command: >
+      sh -c "pip install --quiet --upgrade pip && pip install --quiet numpy>=2.0.0 streamlit==1.28.1 plotly pandas pyarrow &&
+             streamlit run dashboard.py --server.port=8501 --server.address=0.0.0.0 --server.headless=true"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8502"]
-      interval: 30s
-      timeout: 10s
+      test: ["CMD", "curl", "-f", "http://localhost:8501"]
+      interval: 60s
+      timeout: 15s
       retries: 3
-      start_period: 40s
+      start_period: 60s
     networks:
       - youtube-chat-network
 

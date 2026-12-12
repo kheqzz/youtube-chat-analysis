@@ -1,7 +1,7 @@
 """
 YouTube Live Chat Replay Dashboard
 
-Streamlit dashboard untuk visualisasi dan analisis data chat YouTube Live.
+Streamlit dashboard untuk visualisasi, scraping, dan download data chat YouTube Live.
 """
 
 import streamlit as st
@@ -11,6 +11,10 @@ import plotly.graph_objects as go
 from pathlib import Path
 import json
 import os
+import subprocess
+import tempfile
+import io
+import zipfile
 from datetime import datetime
 import numpy as np
 
@@ -25,7 +29,7 @@ st.set_page_config(
 # Title
 st.title("📊 YouTube Live Chat Replay Dashboard")
 st.markdown("""
-Dashboard untuk analisis sentimen dan visualisasi data chat YouTube Live.
+Dashboard untuk analisis sentimen, visualisasi, **scraping**, dan **download** data chat YouTube Live.
 """)
 
 # Data directories
@@ -36,6 +40,175 @@ TEXT_EVENTS_CSV = DATA_DIR / "processed" / "chat_text.csv"
 VALIDATION_REPORT_FILE = DATA_DIR / "metadata" / "validation_report.json"
 EXPORT_DIR = DATA_DIR / "metadata" / "exports"
 
+
+# ============================================================================
+# SCRAPING FUNCTIONS
+# ============================================================================
+
+def run_scraper(url, max_messages=None):
+    """Run YouTube chat scraper from dashboard."""
+    progress_bar = st.progress(0)
+    status_text = st.empty()
+    
+    cmd = ["python3", "main.py", "scrape", "--url", url]
+    if max_messages:
+        cmd.extend(["--max-messages", str(max_messages)])
+    
+    try:
+        process = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True
+        )
+        
+        line_count = 0
+        for line in iter(process.stdout.readline, ''):
+            line_count += 1
+            progress_bar.progress(min(line_count * 2, 95))
+            if 'Total messages:' in line:
+                status_text.text(line.strip())
+        
+        process.wait()
+        progress_bar.progress(100)
+        
+        if process.returncode == 0:
+            status_text.success("✅ Scraping completed!")
+            return True, process.stdout.read()
+        else:
+            status_text.error(f"❌ Scraping failed with code {process.returncode}")
+            return False, process.stderr.read()
+    
+    except Exception as e:
+        status_text.error(f"❌ Error: {str(e)}")
+        return False, str(e)
+
+
+def check_youtube_url(url):
+    """Validate YouTube URL format."""
+    import re
+    youtube_patterns = [
+        r'(?:https?:\/\/)?(?:www\.)?youtube\.com\/watch\?v=',
+        r'(?:https?:\/\/)?(?:www\.)?youtube\.com\/live\?',
+        r'(?:https?:\/\/)?(?:www\.)?youtu\.be\?',
+    ]
+    
+    for pattern in youtube_patterns:
+        if re.search(pattern, url):
+            return True
+    return False
+
+
+def download_files(filename, file_path):
+    """Download a file from the server."""
+    if file_path.exists():
+        with open(file_path, 'rb') as f:
+            data = f.read()
+        return data
+    return None
+
+
+def create_download_link(filename, file_path, file_type="file"):
+    """Create a download link for a file."""
+    data = download_files(filename, file_path)
+    if data:
+        if file_type == "csv":
+            return st.download_button(
+                label=f"📥 Download {filename}",
+                data=data,
+                file_name=filename,
+                mime="text/csv"
+            )
+        elif file_type == "jsonl":
+            return st.download_button(
+                label=f"📥 Download {filename}",
+                data=data,
+                file_name=filename,
+                mime="application/json"
+            )
+        elif file_type == "json":
+            return st.download_button(
+                label=f"📥 Download {filename}",
+                data=data,
+                file_name=filename,
+                mime="application/json"
+            )
+        else:
+            return st.download_button(
+                label=f"📥 Download {filename}",
+                data=data,
+                file_name=filename
+            )
+    else:
+        st.warning(f"File {filename} not found. Run the pipeline first.")
+        return None
+
+
+def display_scraping_section():
+    """Display scraping section in dashboard."""
+    st.header("🔽 YouTube Chat Scraper")
+    
+    # URL input
+    youtube_url = st.text_input(
+        "YouTube Live Chat Replay URL",
+        placeholder="https://www.youtube.com/watch?v=VIDEO_ID"
+    )
+    
+    # URL validation
+    if youtube_url:
+        if check_youtube_url(youtube_url):
+            st.success("✅ Valid YouTube URL detected")
+        else:
+            st.warning("⚠️ Please enter a valid YouTube URL")
+    
+    # Options
+    col1, col2 = st.columns(2)
+    with col1:
+        max_messages = st.number_input(
+            "Max Messages (0 = unlimited)",
+            min_value=0, 
+            max_value=100000, 
+            value=0,
+            help="Set 0 for unlimited or limit to test with smaller samples"
+        )
+    with col2:
+        output_format = st.selectbox(
+            "Output Format",
+            ["JSONL (raw)", "CSV (processed)", "Both"]
+        )
+    
+    # Scrape button
+    if st.button("🚀 Start Scraping", type="primary", use_container_width=True):
+        if not youtube_url:
+            st.error("❌ Please enter a YouTube URL first")
+        elif not check_youtube_url(youtube_url):
+            st.error("❌ Invalid YouTube URL")
+        else:
+            st.info("⏳ Starting scraping process... This may take a few minutes.")
+            
+            with st.spinner("Connecting to YouTube and fetching chat..."):
+                max_msg = None if max_messages == 0 else int(max_messages)
+                success, output = run_scraper(youtube_url, max_msg)
+                
+                if success:
+                    st.success("✅ Scraping completed successfully!")
+                    
+                    # Show summary
+                    if "Total messages:" in output:
+                        for line in output.split('\n'):
+                            if "Total messages:" in line:
+                                st.write(line)
+                    
+                    # Refresh data
+                    st.rerun()
+                else:
+                    st.error("❌ Scraping failed. Check logs for details.")
+                    st.code(output[-2000:] if len(output) > 2000 else output)
+
+
+# ============================================================================
+# DATA LOADING FUNCTIONS
+# ============================================================================
 
 @st.cache_data
 def load_all_events():
@@ -88,54 +261,167 @@ def load_exports():
     return exports
 
 
+# ============================================================================
+# DOWNLOAD SECTION
+# ============================================================================
+
+def display_download_section():
+    """Display download section in dashboard."""
+    st.header("📥 Data Download Center")
+    
+    if not ALL_EVENTS_CSV.exists() and not TEXT_EVENTS_CSV.exists():
+        st.warning("No processed data available. Run the scraper first.")
+        return
+    
+    st.markdown("""
+    Download your collected chat data in various formats:
+    """)
+    
+    col1, col2, col3 = st.columns(3)
+    
+    # Download all events CSV
+    with col1:
+        if ALL_EVENTS_CSV.exists():
+            data = ALL_EVENTS_CSV.read_bytes()
+            st.download_button(
+                label="📥 All Events (CSV)",
+                data=data,
+                file_name="chat_all.csv",
+                mime="text/csv"
+            )
+    
+    # Download text events CSV
+    with col2:
+        if TEXT_EVENTS_CSV.exists():
+            data = TEXT_EVENTS_CSV.read_bytes()
+            st.download_button(
+                label="📥 Text Events (CSV)",
+                data=data,
+                file_name="chat_text.csv",
+                mime="text/csv"
+            )
+    
+    # Download raw JSONL
+    with col3:
+        if RAW_DATA_FILE.exists():
+            data = RAW_DATA_FILE.read_bytes()
+            st.download_button(
+                label="📥 Raw Data (JSONL)",
+                data=data,
+                file_name="chat_data.jsonl",
+                mime="application/json"
+            )
+    
+    # Parquet download
+    st.markdown("---")
+    st.subheader("📦 Parquet Format (for large datasets)")
+    
+    col1, col2 = st.columns(2)
+    
+    # Check if parquet files exist or need conversion
+    parquet_all = DATA_DIR / "processed" / "chat_all.parquet"
+    parquet_text = DATA_DIR / "processed" / "chat_text.parquet"
+    
+    with col1:
+        if parquet_all.exists():
+            data = parquet_all.read_bytes()
+            st.download_button(
+                label="📥 All Events (Parquet)",
+                data=data,
+                file_name="chat_all.parquet",
+                mime="application/octet-stream"
+            )
+        elif ALL_EVENTS_CSV.exists():
+            if st.button("🔄 Convert to Parquet (All Events)"):
+                st.info("Converting... please wait")
+                df = pd.read_csv(ALL_EVENTS_CSV)
+                buffer = io.BytesIO()
+                df.to_parquet(buffer, index=False)
+                st.download_button(
+                    label="📥 Download Parquet",
+                    data=buffer.getvalue(),
+                    file_name="chat_all.parquet",
+                    mime="application/octet-stream"
+                )
+        else:
+            st.info("No data to convert")
+    
+    with col2:
+        if parquet_text.exists():
+            data = parquet_text.read_bytes()
+            st.download_button(
+                label="📥 Text Events (Parquet)",
+                data=data,
+                file_name="chat_text.parquet",
+                mime="application/octet-stream"
+            )
+        elif TEXT_EVENTS_CSV.exists():
+            if st.button("🔄 Convert to Parquet (Text Events)"):
+                st.info("Converting... please wait")
+                df = pd.read_csv(TEXT_EVENTS_CSV)
+                buffer = io.BytesIO()
+                df.to_parquet(buffer, index=False)
+                st.download_button(
+                    label="📥 Download Parquet",
+                    data=buffer.getvalue(),
+                    file_name="chat_text.parquet",
+                    mime="application/octet-stream"
+                )
+        else:
+            st.info("No data to convert")
+    
+    # Validation report download
+    st.markdown("---")
+    st.subheader("📋 Reports")
+    
+    if VALIDATION_REPORT_FILE.exists():
+        data = VALIDATION_REPORT_FILE.read_bytes()
+        st.download_button(
+            label="📥 Validation Report (JSON)",
+            data=data,
+            file_name="validation_report.json",
+            mime="application/json"
+        )
+
+
+# ============================================================================
+# EXISTING VISUALISATION FUNCTIONS (modified)
+# ============================================================================
+
 def create_sidebar():
     """Create sidebar with controls."""
     with st.sidebar:
         st.header("📋 Dataset Status")
         
-        # Dataset status
         all_exists = ALL_EVENTS_CSV.exists()
         text_exists = TEXT_EVENTS_CSV.exists()
-        valid_exists = VALIDATION_REPORT_FILE.exists()
+        raw_exists = RAW_DATA_FILE.exists()
         
         col1, col2 = st.columns(2)
         with col1:
-            st.metric("All Events", 
-                     "✅ Ready" if all_exists else "❌ Missing",
-                     delta=None)
+            st.metric("Raw Data", "✅" if raw_exists else "❌")
+            st.metric("All Events", "✅" if all_exists else "❌")
         with col2:
-            st.metric("Text Events", 
-                     "✅ Ready" if text_exists else "❌ Missing",
-                     delta=None)
+            st.metric("Text Events", "✅" if text_exists else "❌")
         
-        if valid_exists:
+        if VALIDATION_REPORT_FILE.exists():
             report = load_validation_report()
             summary = report.get('summary', {})
             status = summary.get('overall_status', 'UNKNOWN')
             
             if status == 'PASS':
-                st.success("✅ Validation: PASS")
+                st.success(f"Validation: {status}")
             elif status == 'WARNING':
-                st.warning("⚠️ Validation: WARNING")
+                st.warning(f"Validation: {status}")
             else:
-                st.error("❌ Validation: FAIL")
+                st.error(f"Validation: {status}")
         
         st.divider()
-        
-        # Analysis controls
         st.header("🔧 Analysis Settings")
         
-        time_bin = st.selectbox(
-            "Time Bin Size",
-            ["1 minute", "5 minutes", "15 minutes", "30 minutes", "1 hour"],
-            index=1
-        )
-        
+        time_bin = st.selectbox("Time Bin", ["1 min", "5 min", "15 min", "30 min", "1 hour"], index=1)
         top_n_users = st.slider("Top N Users", 5, 50, 10)
-        
-        message_length_filter = st.slider(
-            "Min Message Length", 0, 100, 5
-        )
+        message_length_filter = st.slider("Min Message Length", 0, 100, 5)
         
         return {
             'time_bin': time_bin,
@@ -154,42 +440,21 @@ def display_dataset_overview(df_all, df_text, exports):
         st.metric("Total Messages", len(df_all))
     
     with col2:
-        if not df_all.empty and 'message' in df_text.columns:
-            text_messages = len(df_text[df_text['message'].astype(str).str.len() > 0])
-            st.metric("Text Messages", text_messages)
-        else:
-            text_messages = 0
+        text_messages = len(df_text[df_text['message'].astype(str).str.len() > 0]) if not df_text.empty else 0
         st.metric("Text Messages", text_messages)
     
     with col3:
-        if not df_all.empty and 'author_name' in df_all.columns:
-            unique_users = df_all['author_name'].nunique()
-            st.metric("Unique Users", unique_users)
-        else:
-            st.metric("Unique Users", 0)
+        unique_users = df_all['author_name'].nunique() if not df_all.empty and 'author_name' in df_all.columns else 0
+        st.metric("Unique Users", unique_users)
     
     with col4:
-        if not df_all.empty and 'timestamp' in df_all.columns:
-            duration = (df_all['timestamp'].max() - df_all['timestamp'].min()) / 60000
-            st.metric("Duration (min)", f"{duration:.1f}")
-        else:
-            st.metric("Duration (min)", 0)
+        duration = (df_all['timestamp'].max() - df_all['timestamp'].min()) / 60000 if not df_all.empty and 'timestamp' in df_all.columns else 0
+        st.metric("Duration (min)", f"{duration:.1f}")
     
-    # Dataset summary
     with st.expander("📋 Dataset Details"):
         if not df_all.empty:
             st.dataframe(df_all.head(), use_container_width=True)
-            
-            col1, col2 = st.columns(2)
-            with col1:
-                st.write("**Columns:**")
-                st.write(list(df_all.columns))
-            
-            with col2:
-                st.write("**Data Types:**")
-                dtypes = df_all.dtypes.reset_index()
-                dtypes.columns = ['Column', 'Type']
-                st.dataframe(dtypes, use_container_width=True, hide_index=True)
+            st.write("**Columns:**", list(df_all.columns))
 
 
 def display_message_analysis(df_text, controls):
@@ -200,8 +465,7 @@ def display_message_analysis(df_text, controls):
         st.warning("No text messages available for analysis")
         return
     
-    # Filter by message length
-    df_filtered = df_text[df_text['message'].str.len() >= controls['min_message_length']]
+    df_filtered = df_text[df_text['message'].astype(str).str.len() >= controls['min_message_length']]
     
     if df_filtered.empty:
         st.warning("No messages meet the length criteria")
@@ -210,138 +474,55 @@ def display_message_analysis(df_text, controls):
     col1, col2 = st.columns(2)
     
     with col1:
-        # Message length distribution
         st.subheader("Message Length Distribution")
-        df_filtered['message_length'] = df_filtered['message'].str.len()
-        
-        fig = px.histogram(
-            df_filtered,
-            x='message_length',
-            nbins=20,
-            title="Distribution of Message Lengths"
-        )
-        fig.update_layout(
-            xaxis_title="Message Length (characters)",
-            yaxis_title="Count",
-            showlegend=False
-        )
+        df_filtered = df_filtered.copy()
+        df_filtered['length'] = df_filtered['message'].astype(str).str.len()
+        fig = px.histogram(df_filtered, x='length', nbins=20, title="Message Length Distribution")
+        fig.update_layout(xaxis_title="Length (chars)", yaxis_title="Count", showlegend=False)
         st.plotly_chart(fig, use_container_width=True)
     
     with col2:
-        # Top message senders
         st.subheader(f"Top {controls['top_n_users']} Users")
-        
         if 'author_name' in df_filtered.columns:
             top_users = df_filtered['author_name'].value_counts().head(controls['top_n_users'])
-            
-            fig = px.bar(
-                x=top_users.values,
-                y=top_users.index,
-                orientation='h',
-                title=f"Top {controls['top_n_users']} Active Users"
-            )
-            fig.update_layout(
-                xaxis_title="Message Count",
-                yaxis_title="User",
-                yaxis={'categoryorder': 'total ascending'},
-                showlegend=False
-            )
+            fig = px.bar(x=top_users.values, y=top_users.index, orientation='h',
+                          title=f"Top {controls['top_n_users']} Active Users")
+            fig.update_layout(xaxis_title="Count", yaxis_title="User", showlegend=False)
             st.plotly_chart(fig, use_container_width=True)
-    
-    # Message preview
-    with st.expander("📝 Sample Messages"):
-        sample_messages = df_filtered.sample(min(10, len(df_filtered)))[['message', 'author_name', 'timestamp']]
-        
-        # Convert timestamp to readable format
-        sample_messages['time'] = pd.to_datetime(sample_messages['timestamp'], unit='ms')
-        sample_messages = sample_messages[['time', 'author_name', 'message']]
-        
-        st.dataframe(sample_messages, use_container_width=True, hide_index=True)
 
 
 def display_temporal_analysis(df_all, controls):
     """Display temporal analysis."""
     st.header("⏰ Temporal Analysis")
     
-    if df_all.empty:
+    if df_all.empty or 'timestamp' not in df_all.columns:
         st.warning("No data available for temporal analysis")
         return
     
-    if 'timestamp' not in df_all.columns:
-        st.warning("Timestamp column not found")
-        return
-    
-    # Convert timestamp to datetime
     df_temp = df_all.copy()
     df_temp['datetime'] = pd.to_datetime(df_temp['timestamp'], unit='ms')
     
-    # Parse time bin
-    bin_map = {
-        "1 minute": "1min",
-        "5 minutes": "5min",
-        "15 minutes": "15min",
-        "30 minutes": "30min",
-        "1 hour": "1H"
-    }
+    bin_map = {"1 min": "1min", "5 min": "5min", "15 min": "15min", "30 min": "30min", "1 hour": "1H"}
     time_bin = bin_map[controls['time_bin']]
     
-    # Resample by time bin
     df_temp.set_index('datetime', inplace=True)
     message_counts = df_temp.resample(time_bin).size()
     
     col1, col2 = st.columns(2)
     
     with col1:
-        # Message frequency over time
         st.subheader("Message Frequency Over Time")
-        
-        fig = px.line(
-            x=message_counts.index,
-            y=message_counts.values,
-            title=f"Messages per {controls['time_bin']}"
-        )
-        fig.update_layout(
-            xaxis_title="Time",
-            yaxis_title="Message Count",
-            showlegend=False
-        )
+        fig = px.line(x=message_counts.index, y=message_counts.values, title=f"Messages per {controls['time_bin']}")
+        fig.update_layout(xaxis_title="Time", yaxis_title="Count", showlegend=False)
         st.plotly_chart(fig, use_container_width=True)
     
     with col2:
-        # Hourly distribution
         st.subheader("Hourly Distribution")
-        
         df_temp['hour'] = df_temp.index.hour
         hourly_counts = df_temp.groupby('hour').size()
-        
-        fig = px.bar(
-            x=hourly_counts.index,
-            y=hourly_counts.values,
-            title="Messages by Hour of Day"
-        )
-        fig.update_layout(
-            xaxis_title="Hour (24h)",
-            yaxis_title="Message Count",
-            showlegend=False,
-            xaxis={'tickmode': 'linear', 'dtick': 1}
-        )
+        fig = px.bar(x=hourly_counts.index, y=hourly_counts.values, title="Messages by Hour")
+        fig.update_layout(xaxis_title="Hour (24h)", yaxis_title="Count", showlegend=False, xaxis={'tickmode': 'linear'})
         st.plotly_chart(fig, use_container_width=True)
-    
-    # Event type timeline
-    with st.expander("📊 Event Type Timeline"):
-        if 'message_type' in df_all.columns:
-            event_timeline = df_temp.groupby([pd.Grouper(freq=time_bin), 'message_type']).size().unstack(fill_value=0)
-            
-            fig = px.line(
-                event_timeline,
-                title="Event Types Over Time"
-            )
-            fig.update_layout(
-                xaxis_title="Time",
-                yaxis_title="Count",
-                legend_title="Event Type"
-            )
-            st.plotly_chart(fig, use_container_width=True)
 
 
 def display_event_analysis(df_all):
@@ -359,54 +540,23 @@ def display_event_analysis(df_all):
     col1, col2 = st.columns(2)
     
     with col1:
-        # Event type distribution
         st.subheader("Event Type Distribution")
-        
         event_counts = df_all['message_type'].value_counts()
-        
-        fig = px.pie(
-            values=event_counts.values,
-            names=event_counts.index,
-            title="Event Type Distribution"
-        )
+        fig = px.pie(values=event_counts.values, names=event_counts.index, title="Event Type Distribution")
         fig.update_traces(textposition='inside', textinfo='percent+label')
         st.plotly_chart(fig, use_container_width=True)
     
     with col2:
-        # Super chat analysis (if available)
         st.subheader("Super Chat Analysis")
-        
         if 'amount' in df_all.columns and 'currency' in df_all.columns:
             superchat_df = df_all[df_all['amount'] > 0]
-            
             if not superchat_df.empty:
-                # Total super chat amount
-                total_amount = superchat_df['amount'].sum()
-                avg_amount = superchat_df['amount'].mean()
-                
-                st.metric("Total Super Chat Amount", f"${total_amount:.2f}")
-                st.metric("Average Super Chat", f"${avg_amount:.2f}")
-                
-                # Top super chat users
-                top_donors = superchat_df.groupby('author_name')['amount'].sum().sort_values(ascending=False).head(10)
-                
-                fig = px.bar(
-                    x=top_donors.values,
-                    y=top_donors.index,
-                    orientation='h',
-                    title="Top 10 Super Chat Donors"
-                )
-                fig.update_layout(
-                    xaxis_title="Total Amount ($)",
-                    yaxis_title="Donor",
-                    yaxis={'categoryorder': 'total ascending'},
-                    showlegend=False
-                )
-                st.plotly_chart(fig, use_container_width=True)
+                st.metric("Total Super Chat", f"${superchat_df['amount'].sum():.2f}")
+                st.metric("Avg Amount", f"${superchat_df['amount'].mean():.2f}")
             else:
                 st.info("No super chat data available")
         else:
-            st.info("Super chat fields not found in dataset")
+            st.info("Super chat fields not found")
 
 
 def display_validation_report(report):
@@ -422,17 +572,16 @@ def display_validation_report(report):
     errors = report.get('errors', [])
     warnings = report.get('warnings', [])
     
-    # Overall status
     status = summary.get('overall_status', 'UNKNOWN')
     col1, col2, col3 = st.columns(3)
     
     with col1:
         if status == 'PASS':
-            st.success("✅ PASS")
+            st.success(f"✅ {status}")
         elif status == 'WARNING':
-            st.warning("⚠️ WARNING")
+            st.warning(f"⚠️ {status}")
         else:
-            st.error("❌ FAIL")
+            st.error(f"❌ {status}")
     
     with col2:
         st.metric("Errors", summary.get('total_errors', 0))
@@ -440,28 +589,13 @@ def display_validation_report(report):
     with col3:
         st.metric("Warnings", summary.get('total_warnings', 0))
     
-    # Detailed checks
-    with st.expander("🔍 Detailed Validation Checks"):
+    with st.expander("🔍 Detailed Validation"):
         for check_name, check_result in checks.items():
             st.subheader(f"Check: {check_name}")
-            
             if isinstance(check_result, dict):
                 for key, value in check_result.items():
                     if isinstance(value, (int, float, str, bool)):
                         st.write(f"**{key}**: {value}")
-            else:
-                st.write(f"Result: {check_result}")
-    
-    # Issues
-    if errors:
-        with st.expander("❌ Errors", expanded=True):
-            for error in errors:
-                st.error(error)
-    
-    if warnings:
-        with st.expander("⚠️ Warnings", expanded=True):
-            for warning in warnings:
-                st.warning(warning)
 
 
 def display_export_data(exports):
@@ -469,159 +603,87 @@ def display_export_data(exports):
     st.header("📊 Export Data Analysis")
     
     if not exports:
-        st.info("No export data available. Run the export pipeline first.")
+        st.info("No export data available")
         return
     
-    # Summary statistics
     if 'summary' in exports:
         summary = exports['summary']
         st.subheader("Summary Statistics")
-        
         col1, col2, col3 = st.columns(3)
-        
         with col1:
             st.metric("All Events", summary.get('dataset_sizes', {}).get('all_events', 0))
-        
         with col2:
             st.metric("Text Events", summary.get('dataset_sizes', {}).get('text_events', 0))
-        
         with col3:
-            unique_users = summary.get('top_users', {}).get('total_unique_users', 0)
-            st.metric("Unique Users", unique_users)
-    
-    # EDA data
-    if 'eda' in exports and exports['eda']:
-        st.subheader("Exploratory Data Analysis")
-        
-        eda_tabs = st.tabs(list(exports['eda'].keys()))
-        
-        for i, (eda_name, df) in enumerate(exports['eda'].items()):
-            with eda_tabs[i]:
-                st.write(f"**{eda_name}** ({len(df)} rows)")
-                
-                # Show basic statistics
-                st.write("**Basic Statistics:**")
-                st.dataframe(df.describe(), use_container_width=True)
-                
-                # Show data preview
-                st.write("**Data Preview:**")
-                st.dataframe(df.head(), use_container_width=True, hide_index=True)
+            st.metric("Unique Users", summary.get('top_users', {}).get('total_unique_users', 0))
 
 
 def display_dashboard_info():
-    """Display dashboard information and instructions."""
+    """Display dashboard information."""
     st.header("ℹ️ Dashboard Information")
     
     st.markdown("""
-    ### About This Dashboard
-    
-    This dashboard provides visualization and analysis tools for YouTube Live Chat Replay data.
+    ### About
+    Dashboard untuk analisis, scraping, dan download data chat YouTube Live.
     
     ### Features:
+    1. **Scraper** - Input URL dan scrape langsung dari dashboard
+    2. **Analysis** - Visualisasi dan analisis data
+    3. **Download** - Unduh data dalam CSV/JSONL/Parquet
     
-    1. **Dataset Overview** - Basic statistics and data preview
-    2. **Message Analysis** - Text analysis and user activity
-    3. **Temporal Analysis** - Time-based patterns and trends
-    4. **Event Analysis** - Event type distribution and super chat analysis
-    5. **Validation Report** - Data quality and integrity checks
-    6. **Export Data** - Advanced analysis and statistics
-    
-    ### How to Use:
-    
-    1. Run the YouTube Chat Scraper pipeline to collect data
-    2. Ensure data files are in the correct directories:
-       - `data/processed/chat_all.csv`
-       - `data/processed/chat_text.csv`
-       - `data/metadata/validation_report.json`
-    3. Use the sidebar controls to adjust analysis parameters
-    4. Explore different tabs and expand sections for detailed views
-    
-    ### Notes:
-    
-    - Some features require specific data columns (e.g., `timestamp`, `message_type`)
-    - Missing data will show appropriate warnings
-    - Analysis settings can be adjusted in the sidebar
+    ### Cara Pakai:
+    1. Masukkan URL YouTube di tab "Scraper"
+    2. Klik "Start Scraping"
+    3. Data otomatis tersimpan di folder `data/`
+    4. Gunakan tab lain untuk analisis & download
     """)
-    
-    # Show file status
-    st.subheader("📁 File Status")
-    
-    files = [
-        ("All Events CSV", ALL_EVENTS_CSV),
-        ("Text Events CSV", TEXT_EVENTS_CSV),
-        ("Validation Report", VALIDATION_REPORT_FILE),
-    ]
-    
-    for file_name, file_path in files:
-        exists = file_path.exists()
-        status = "✅ Found" if exists else "❌ Missing"
-        st.write(f"**{file_name}**: {status}")
-        
-        if exists:
-            try:
-                size = file_path.stat().st_size
-                st.write(f"  Size: {size:,} bytes")
-            except:
-                pass
 
 
 def main():
     """Main dashboard function."""
-    # Load data
     df_all = load_all_events()
     df_text = load_text_events()
     report = load_validation_report()
     exports = load_exports()
-    
-    # Create sidebar
     controls = create_sidebar()
     
-    # Create tabs
     tabs = st.tabs([
-        "📊 Overview",
+        "🔽 Scraper",
+        "📊 Overview", 
         "💬 Messages", 
         "⏰ Timeline",
-        "🎯 Events",
-        "✅ Validation",
-        "📊 Exports",
+        "🎯 Events", 
+        "✅ Validation", 
+        "📥 Download",
         "ℹ️ Info"
     ])
     
-    # Tab 1: Overview
     with tabs[0]:
+        display_scraping_section()
+    
+    with tabs[1]:
         display_dataset_overview(df_all, df_text, exports)
     
-    # Tab 2: Message Analysis
-    with tabs[1]:
+    with tabs[2]:
         display_message_analysis(df_text, controls)
     
-    # Tab 3: Temporal Analysis
-    with tabs[2]:
+    with tabs[3]:
         display_temporal_analysis(df_all, controls)
     
-    # Tab 4: Event Analysis
-    with tabs[3]:
+    with tabs[4]:
         display_event_analysis(df_all)
     
-    # Tab 5: Validation Report
-    with tabs[4]:
+    with tabs[5]:
         display_validation_report(report)
     
-    # Tab 6: Export Data
-    with tabs[5]:
-        display_export_data(exports)
-    
-    # Tab 7: Information
     with tabs[6]:
+        display_download_section()
+    
+    with tabs[7]:
         display_dashboard_info()
     
-    # Footer
     st.divider()
-    st.markdown("""
-    <div style="text-align: center; color: #666; font-size: 0.9em;">
-    YouTube Live Chat Replay Dashboard • Built with Streamlit • Data refreshed on page load
-    </div>
-    """, unsafe_allow_html=True)
+    st.markdown("<div style='text-align: center; color: #666; font-size: 0.9em;'>YouTube Chat Dashboard • Streamlit</div>", unsafe_allow_html=True)
 
 
 if __name__ == "__main__":
