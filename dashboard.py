@@ -154,7 +154,11 @@ def display_dataset_overview(df_all, df_text, exports):
         st.metric("Total Messages", len(df_all))
     
     with col2:
-        text_messages = len(df_text[df_text['message'].str.len() > 0])
+        if not df_all.empty and 'message' in df_text.columns:
+            text_messages = len(df_text[df_text['message'].astype(str).str.len() > 0])
+            st.metric("Text Messages", text_messages)
+        else:
+            text_messages = 0
         st.metric("Text Messages", text_messages)
     
     with col3:
