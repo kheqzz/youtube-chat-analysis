@@ -1,25 +1,24 @@
 FROM python:3.11-slim
 
-# Create non-root user
-RUN useradd -m -s /bin/bash appuser && chown -R appuser:appuser /app
-
-# Set working directory
+# Set working directory first so /app exists
 WORKDIR /app
 
+# Create non-root user and assign /app ownership
+RUN useradd -m -s /bin/bash appuser && chown -R appuser:appuser /app
+
 # Install system dependencies
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies with proper order (numpy first!)
+# Install Python dependencies (let pip resolve compatible numpy < 2 for streamlit 1.28.1)
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir 'numpy>=2.0.0' && \
     pip install --no-cache-dir streamlit==1.28.1 plotly pandas pyarrow && \
     rm -rf /usr/local/lib/python3.11/site-packages/pip
 
-# Copy application code
-COPY . .
+# Copy application code with proper ownership
+COPY --chown=appuser:appuser . .
 
 # Create necessary directories with proper permissions
 RUN mkdir -p data/raw data/processed data/metadata && \
