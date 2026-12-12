@@ -13,7 +13,7 @@ services:
       - STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
       - STREAMLIT_SERVER_HEADLESS=true
     volumes:
-      - ./data:/app/data
+      - yt-chat-data:/app/data
     working_dir: /app
     restart: unless-stopped
     healthcheck:
@@ -24,6 +24,9 @@ services:
       start_period: 60s
     networks:
       - youtube-chat-network
+
+volumes:
+  yt-chat-data:
 
 networks:
   youtube-chat-network:
