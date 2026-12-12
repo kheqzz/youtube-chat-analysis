@@ -13,9 +13,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies (let pip resolve compatible numpy < 2 for streamlit 1.28.1)
+COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir streamlit==1.28.1 plotly pandas pyarrow && \
-    rm -rf /usr/local/lib/python3.11/site-packages/pip
+    pip install --no-cache-dir --upgrade "numpy>=2.0.0" -r requirements.txt && \
+    rm -rf /usr/local/lib/python3.11/site-packages/pipip
 
 # Copy application code with proper ownership
 COPY --chown=appuser:appuser . .
