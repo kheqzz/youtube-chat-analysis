@@ -2,9 +2,7 @@ version: '3.8'
 
 services:
   youtube-chat-dashboard:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: yt-chat-youtube-chat-dashboard
     container_name: youtube-chat-analysis
     ports:
       - "8502:8501"
