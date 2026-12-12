@@ -1,5 +1,7 @@
-# Dockerfile untuk YouTube Chat Dashboard
 FROM python:3.11-slim
+
+# Create non-root user
+RUN useradd -m -s /bin/bash appuser && chown -R appuser:appuser /app
 
 # Set working directory
 WORKDIR /app
@@ -7,27 +9,33 @@ WORKDIR /app
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
     gcc \
-    g++ \
+    curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements first for better caching
-COPY requirements.txt .
+# Copy requirements first for caching
 COPY dashboard-requirements.txt .
 
-# Install Python dependencies
-RUN pip install --no-cache-dir -r dashboard-requirements.txt
+# Install Python dependencies with proper permissions
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r dashboard-requirements.txt && \
+    rm -f dashboard-requirements.txt
 
 # Copy application code
 COPY . .
 
-# Create necessary directories
-RUN mkdir -p data/raw data/processed data/metadata/exports
+# Create necessary directories with proper permissions
+RUN mkdir -p data/raw data/processed data/metadata && \
+    chown -R appuser:appuser /app
+
+# Switch to non-root user
+USER appuser
 
 # Set environment variables
 ENV PYTHONPATH=/app
 ENV STREAMLIT_SERVER_PORT=8501
 ENV STREAMLIT_SERVER_ADDRESS=0.0.0.0
 ENV STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
+ENV STREAMLIT_SERVER_HEADLESS=true
 
 # Expose port
 EXPOSE 8501
