@@ -23,8 +23,6 @@ COPY --chown=appuser:appuser . .
 RUN mkdir -p data/raw data/processed data/metadata && \
     chown -R appuser:appuser /app
 
-USER appuser
-
 ENV PYTHONPATH=/app
 ENV PATH="/usr/local/bin:/home/appuser/.local/bin:${PATH}"
 ENV STREAMLIT_SERVER_PORT=8501
@@ -34,5 +32,5 @@ ENV STREAMLIT_SERVER_HEADLESS=true
 
 EXPOSE 8501
 
-# Run via python -m streamlit to avoid $PATH resolution issues
-CMD ["python", "-m", "streamlit", "run", "dashboard.py", "--server.port=8501", "--server.address=0.0.0.0"]
+# Fix bind-mount ownership at startup, then drop privileges to appuser
+CMD ["sh", "-c", "mkdir -p /app/data/raw /app/data/processed /app/data/metadata && chown -R appuser:appuser /app/data && exec su -s /bin/sh appuser -c 'python -m streamlit run dashboard.py --server.port=8501 --server.address=0.0.0.0'"]
