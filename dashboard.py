@@ -45,7 +45,7 @@ EXPORT_DIR = DATA_DIR / "metadata" / "exports"
 # SCRAPING FUNCTIONS
 # ============================================================================
 
-def run_scraper(url, max_messages=None):
+def run_scraper(url, max_messages=None, cookies_file=None):
     """Run YouTube chat scraper from dashboard."""
     progress_bar = st.progress(0)
     status_text = st.empty()
@@ -53,6 +53,8 @@ def run_scraper(url, max_messages=None):
     cmd = ["python3", "main.py", "scrape", "--url", url]
     if max_messages:
         cmd.extend(["--max-messages", str(max_messages)])
+    if cookies_file:
+        cmd.extend(["--cookies-file", cookies_file])
     
     try:
         process = subprocess.Popen(
@@ -177,6 +179,29 @@ def display_scraping_section():
             ["JSONL (raw)", "CSV (processed)", "Both"]
         )
     
+    # Cookies file upload (for authenticated session)
+    st.markdown("---")
+    st.subheader("🔐 Session Cookies (Optional)")
+    st.markdown("Upload cookies.txt file to avoid bot detection. Export from your browser:")
+    st.markdown("- Chrome: DevTools → Network → YouTube → Headers → Cookies")
+    st.markdown("- Or use browser extension: 'Get cookies.txt LOCALLY'")
+    
+    cookies_file = st.file_uploader(
+        "Upload cookies.txt (Netscape format)",
+        type=["txt"],
+        key="cookies_file_uploader",
+        help="Required for some videos that block automated scraping"
+    )
+    
+    cookies_path = None
+    if cookies_file:
+        # Save uploaded cookies to temp file
+        cookies_path = "/tmp/uploaded_cookies.txt"
+        with open(cookies_path, "wb") as f:
+            f.write(cookies_file.getvalue())
+        st.success("✅ Cookies file uploaded")
+        st.info("Note: Cookies will be used for authentication to avoid bot detection")
+    
     # Scrape button
     if st.button("🚀 Start Scraping", type="primary", use_container_width=True):
         if not youtube_url:
@@ -188,7 +213,7 @@ def display_scraping_section():
             
             with st.spinner("Connecting to YouTube and fetching chat..."):
                 max_msg = None if max_messages == 0 else int(max_messages)
-                success, output = run_scraper(youtube_url, max_msg)
+                success, output = run_scraper(youtube_url, max_msg, cookies_path)
                 
                 if success:
                     st.success("✅ Scraping completed successfully!")
