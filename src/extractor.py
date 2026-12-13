@@ -49,13 +49,12 @@ class YouTubeChatExtractor:
         if cookies_file and os.path.exists(cookies_file):
             # Parse Netscape cookie file
             import http.cookiejar
-            import http.cookiejar as hc
             
             cookiejar = http.cookiejar.MozillaCookieJar()
             
             try:
-                with open(cookies_file, 'r') as f:
-                    cookiejar.load(f, 'utf-8')
+                # cookiejar.load expects a filename string
+                cookiejar.load(cookies_file, 'utf-8')
                 
                 # Convert to dict for chat_downloader
                 cookies_dict = {}
