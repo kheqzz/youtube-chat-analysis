@@ -35,7 +35,7 @@ def scrape_command(args):
     """Handle scrape command."""
     logger.info(f"Starting scrape command for URL: {args.url}")
     
-    extractor = YouTubeChatExtractor()
+    extractor = YouTubeChatExtractor(cookies_file=args.cookies_file)
     
     try:
         result = extractor.scrape(
@@ -175,7 +175,7 @@ def all_command(args):
     
     # Step 1: Scrape
     print("Step 1: Scraping chat messages...")
-    extractor = YouTubeChatExtractor()
+    extractor = YouTubeChatExtractor(cookies_file=args.cookies_file)
     
     try:
         scrape_result = extractor.scrape(
@@ -260,6 +260,7 @@ def main():
     scrape_parser.add_argument('--url', required=True, help='YouTube video URL')
     scrape_parser.add_argument('--max-messages', type=int, help='Maximum number of messages to scrape')
     scrape_parser.add_argument('--resume', action='store_true', help='Resume from existing data')
+    scrape_parser.add_argument('--cookies-file', type=str, help='Path to Netscape cookies file for session')
     scrape_parser.set_defaults(func=scrape_command)
     
     # Normalize command
@@ -284,6 +285,7 @@ def main():
     all_parser.add_argument('--max-messages', type=int, help='Maximum number of messages to scrape')
     all_parser.add_argument('--chunk-size', type=int, default=config.CHUNK_SIZE,
                            help=f'Chunk size for processing (default: {config.CHUNK_SIZE})')
+    all_parser.add_argument('--cookies-file', type=str, help='Path to Netscape cookies file for session')
     all_parser.set_defaults(func=all_command)
     
     # Parse arguments

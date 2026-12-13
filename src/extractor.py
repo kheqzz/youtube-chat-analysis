@@ -8,6 +8,7 @@ Uses chat-downloader library to fetch messages and events.
 import json
 import logging
 import time
+import os
 from pathlib import Path
 from typing import Dict, Any, Optional, Iterator
 import chat_downloader
@@ -29,8 +30,10 @@ logger = logging.getLogger(__name__)
 class YouTubeChatExtractor:
     """Extract chat messages from YouTube live replay."""
     
-    def __init__(self):
-        self.chat_downloader = chat_downloader.ChatDownloader()
+    def __init__(self, cookies_file: Optional[str] = None):
+        # Support session cookies from a Netscape cookie file
+        self.cookies_file = cookies_file
+        self.chat_downloader = self._create_chat_downloader(cookies_file)
         self.extraction_log = {
             "start_time": None,
             "end_time": None,
@@ -38,7 +41,34 @@ class YouTubeChatExtractor:
             "video_url": None,
             "total_messages": 0,
             "error": None,
+            "cookies_used": bool(cookies_file),
         }
+    
+    def _create_chat_downloader(self, cookies_file: Optional[str] = None):
+        """Create ChatDownloader instance with optional cookies."""
+        if cookies_file and os.path.exists(cookies_file):
+            # Parse Netscape cookie file
+            import http.cookiejar
+            import http.cookiejar as hc
+            
+            cookiejar = http.cookiejar.MozillaCookieJar()
+            
+            try:
+                with open(cookies_file, 'r') as f:
+                    cookiejar.load(f, 'utf-8')
+                
+                # Convert to dict for chat_downloader
+                cookies_dict = {}
+                for cookie in cookiejar:
+                    cookies_dict[cookie.name] = cookie.value
+                
+                # Create with cookies
+                return chat_downloader.ChatDownloader(cookies=cookies_dict)
+            except Exception as e:
+                logger.warning(f"Could not parse cookies file {cookies_file}: {e}")
+                return chat_downloader.ChatDownloader()
+        else:
+            return chat_downloader.ChatDownloader()
     
     def scrape(
         self,
